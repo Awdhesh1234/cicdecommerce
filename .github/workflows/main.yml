@@ -63,3 +63,12 @@ jobs:
           context: .
           push: true
           tags: ghcr.io/awdhesh1234/cicdecommerce:latest
+  runner-test:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    steps:
+      - name: Test Windows runner
+        run: |
+          echo "GitHub Actions runner is working!"
+          podman --version
+          podman compose version
