@@ -1,4 +1,3 @@
-```yaml
 name: Laravel CI
 
 on:
@@ -108,4 +107,4 @@ jobs:
         shell: powershell
         run: |
           Remove-Item ".\.env.docker" -Force -ErrorAction SilentlyContinue
-```
+
