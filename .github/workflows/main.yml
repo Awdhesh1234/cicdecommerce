@@ -1,4 +1,4 @@
-
+```yaml
 name: Laravel CI
 
 on:
@@ -65,14 +65,47 @@ jobs:
           push: true
           tags: ghcr.io/awdhesh1234/cicdecommerce:latest
 
-  runner-test:
+  deploy:
     needs: docker-build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: self-hosted
 
     steps:
-      - name: Test Windows runner
+      - name: Checkout latest code
+        uses: actions/checkout@v5
+
+      - name: Copy deployment environment
+        shell: powershell
         run: |
-          echo "GitHub Actions runner is working!"
-          podman --version
-          podman compose version
+          $envFile = "C:\laragon\www\ProjectBackups\mini-ecommerce-doc-cicd\mini-ecommerce\.env.docker"
+
+          if (!(Test-Path $envFile)) {
+              throw ".env.docker not found"
+          }
+
+          Copy-Item $envFile ".\.env.docker" -Force
+
+      - name: Pull latest image
+        shell: powershell
+        run: |
+          podman compose -f compose.deploy.yaml pull
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Image pull failed"
+          }
+
+      - name: Recreate web and queue containers
+        shell: powershell
+        run: |
+          podman compose -f compose.deploy.yaml up -d --no-build --force-recreate web queue
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Deployment failed"
+          }
+
+      - name: Remove temporary environment file
+        if: always()
+        shell: powershell
+        run: |
+          Remove-Item ".\.env.docker" -Force -ErrorAction SilentlyContinue
+```
