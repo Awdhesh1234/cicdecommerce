@@ -1,0 +1,50 @@
+
+name: mini-ecommerce-deploy
+services:
+  web:
+    image: ghcr.io/awdhesh1234/cicdecommerce:latest
+    env_file:
+      - .env.docker
+    command: php artisan serve --host=0.0.0.0 --port=8000
+    ports:
+      - "8081:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  queue:
+    image: ghcr.io/awdhesh1234/cicdecommerce:latest
+    env_file:
+      - .env.docker
+    command: php artisan queue:work
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  mysql:
+    image: mysql:8
+    environment:
+      MYSQL_DATABASE: ecommerce
+      MYSQL_ROOT_PASSWORD: secret
+    volumes:
+      - deploy_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-psecret"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:alpine
+    restart: unless-stopped
+
+volumes:
+  deploy_mysql_data:
+    name: mini-ecommerce_deploy_mysql_data
