@@ -30,9 +30,10 @@ jobs:
 
       - name: Generate application key
         run: php artisan key:generate
-     
+
       - name: Run Laravel tests
         run: php artisan test
+
   docker-build:
     needs: laravel-tests
     runs-on: ubuntu-latest
@@ -63,9 +64,12 @@ jobs:
           context: .
           push: true
           tags: ghcr.io/awdhesh1234/cicdecommerce:latest
+
   runner-test:
+    needs: docker-build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: self-hosted
+
     steps:
       - name: Test Windows runner
         run: |
