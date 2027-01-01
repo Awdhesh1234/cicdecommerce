@@ -95,7 +95,7 @@ jobs:
         shell: powershell
         env:
           GHCR_USERNAME: ${{ github.repository_owner }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: |
           $env:GHCR_TOKEN | podman login ghcr.io --username $env:GHCR_USERNAME --password-stdin
 
