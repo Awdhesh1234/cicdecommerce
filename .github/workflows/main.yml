@@ -70,26 +70,30 @@ jobs:
           context: .
           push: true
           tags: ghcr.io/awdhesh1234/cicdecommerce:${{ steps.meta.outputs.tag }}
-
   deploy:
     needs: docker-build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: self-hosted
 
+    permissions:
+      contents: read
+      packages: read
+
     steps:
       - name: Checkout deployment scripts
         uses: actions/checkout@v5
 
-      - name: Copy deployment environment
+      - name: Login to GHCR
         shell: powershell
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $envFile = "C:\laragon\www\ProjectBackups\mini-ecommerce-doc-cicd\mini-ecommerce\.env.docker"
+          $env:GHCR_TOKEN | podman login ghcr.io --username $env:GHCR_USERNAME --password-stdin
 
-          if (!(Test-Path $envFile)) {
-              throw ".env.docker not found"
+          if ($LASTEXITCODE -ne 0) {
+              throw "GHCR login failed"
           }
-
-          Copy-Item $envFile ".\.env.docker" -Force
 
       - name: Pull commit-specific image
         shell: powershell

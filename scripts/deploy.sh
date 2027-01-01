@@ -2,23 +2,38 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-COMPOSE="compose.blue-green.yaml"
-ENV_FILE=".env.deploy"
-NGINX_CONFIG="nginx/default.conf"
+# GitHub Actions checkout directory
+WORKSPACE="${GITHUB_WORKSPACE:-$(pwd)}"
 
-# Require an exact Git commit SHA
+# Existing local deployment configuration directory
+PROJECT_DIR="/c/laragon/www/ProjectBackups/mini-ecommerce-doc-cicd/mini-ecommerce"
+
+COMPOSE="$WORKSPACE/compose.blue-green.yaml"
+ENV_FILE="$PROJECT_DIR/.env.deploy"
+NGINX_CONFIG="$PROJECT_DIR/nginx/default.conf"
+
+cd "$WORKSPACE"
+
 if [ -z "${1:-}" ]; then
-    echo "Usage: bash scripts/deploy.sh <commit-sha>"
+    echo "Usage: bash scripts/deploy.sh <image-tag>"
     exit 1
 fi
 
-SHA="$1"
-IMAGE="mini-ecommerce:$SHA"
+TAG="$1"
+IMAGE="ghcr.io/awdhesh1234/cicdecommerce:$TAG"
 
-if ! git cat-file -e "$SHA^{commit}" 2>/dev/null; then
-    echo "Error: Git commit does not exist: $SHA"
+if ! grep -q "^BLUE_IMAGE=" "$ENV_FILE" || ! grep -q "^GREEN_IMAGE=" "$ENV_FILE"; then
+    echo "Error: .env.deploy must contain BLUE_IMAGE and GREEN_IMAGE."
     exit 1
 fi
+
+COMPOSE_CMD=(
+    podman compose
+    --project-name mini-ecommerce
+    --project-directory "$PROJECT_DIR"
+    --env-file "$ENV_FILE"
+    -f "$COMPOSE"
+)
 
 # Detect active and inactive slots
 if grep -q "proxy_pass http://blue;" "$NGINX_CONFIG"; then
@@ -33,49 +48,54 @@ else
     IMAGE_VAR="BLUE_IMAGE"
 fi
 
-echo "Active: $ACTIVE"
-echo "Target: $TARGET"
-echo "New image: $IMAGE"
+echo "Active slot: $ACTIVE"
+echo "Target slot: $TARGET"
+echo "Image: $IMAGE"
 
-# Build the exact commit-tagged image
-git archive "$SHA" | podman build -t "$IMAGE" -
+# Update only the inactive slot's image
+sed -i "s|^${IMAGE_VAR}=.*|${IMAGE_VAR}=${IMAGE}|" "$ENV_FILE"
 
-# Update only the inactive slot's image reference
-if grep -q "^${IMAGE_VAR}=" "$ENV_FILE"; then
-    sed -i "s|^${IMAGE_VAR}=.*|${IMAGE_VAR}=${IMAGE}|" "$ENV_FILE"
-else
-    echo "${IMAGE_VAR}=${IMAGE}" >> "$ENV_FILE"
-fi
-
-# Start the inactive slot with the new image
-podman compose --env-file "$ENV_FILE" -f "$COMPOSE" up -d "$TARGET"
+# Start inactive slot
+"${COMPOSE_CMD[@]}" up -d "$TARGET"
 
 # Health check
 echo "Checking $TARGET..."
 
-if ! curl --fail --silent "http://localhost:${PORT}/version"; then
+if ! curl --fail --silent --show-error "http://localhost:${PORT}/version"; then
     echo "Health check failed. Keeping $ACTIVE active."
     exit 1
 fi
 
-# Update Nginx configuration
+# Back up Nginx configuration
 cp "$NGINX_CONFIG" "${NGINX_CONFIG}.backup"
 
+# Switch upstream
 if [ "$TARGET" = "blue" ]; then
     sed -i 's/proxy_pass http:\/\/green;/proxy_pass http:\/\/blue;/' "$NGINX_CONFIG"
 else
     sed -i 's/proxy_pass http:\/\/blue;/proxy_pass http:\/\/green;/' "$NGINX_CONFIG"
 fi
 
-# Validate Nginx before switching traffic
-if ! podman compose --env-file "$ENV_FILE" -f "$COMPOSE" exec -T nginx nginx -t; then
+# Validate Nginx
+if ! "${COMPOSE_CMD[@]}" exec -T nginx nginx -t; then
     cp "${NGINX_CONFIG}.backup" "$NGINX_CONFIG"
     echo "Nginx validation failed. Previous configuration restored."
     exit 1
 fi
 
-# Switch traffic
-podman compose --env-file "$ENV_FILE" -f "$COMPOSE" exec -T nginx nginx -s reload
+# Reload Nginx
+if ! "${COMPOSE_CMD[@]}" exec -T nginx nginx -s reload; then
+    cp "${NGINX_CONFIG}.backup" "$NGINX_CONFIG"
+    "${COMPOSE_CMD[@]}" exec -T nginx nginx -s reload || true
+    echo "Nginx reload failed. Previous configuration restored."
+    exit 1
+fi
+
+# Update queue worker to the newly deployed image
+sed -i "s|^QUEUE_IMAGE=.*|QUEUE_IMAGE=${IMAGE}|" "$ENV_FILE"
+
+# Recreate queue worker with the new image
+"${COMPOSE_CMD[@]}" up -d --no-deps queue
 
 echo "Deployment successful!"
 echo "Active slot: $TARGET"
