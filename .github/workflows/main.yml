@@ -116,8 +116,12 @@ jobs:
           }
 
       - name: Deploy inactive Blue-Green slot
-        shell: bash
+        shell: powershell
         env:
           IMAGE_TAG: ${{ needs.docker-build.outputs.image_tag }}
         run: |
-          bash scripts/deploy.sh "$IMAGE_TAG"
+          bash ./scripts/deploy.sh "$env:IMAGE_TAG"
+
+          if ($LASTEXITCODE -ne 0) {
+              throw "Blue-Green deployment failed"
+          }
