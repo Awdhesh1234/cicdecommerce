@@ -9,7 +9,10 @@ on:
 
 permissions:
   contents: read
-  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: awdhesh1234/cicdecommerce
 
 jobs:
   laravel-tests:
@@ -43,6 +46,10 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
+    permissions:
+      contents: read
+      packages: write
+
     outputs:
       image_tag: ${{ steps.meta.outputs.tag }}
 
@@ -61,7 +68,7 @@ jobs:
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
-          username: ${{ github.actor }}
+          username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push Docker image
@@ -70,6 +77,7 @@ jobs:
           context: .
           push: true
           tags: ghcr.io/awdhesh1234/cicdecommerce:${{ steps.meta.outputs.tag }}
+
   deploy:
     needs: docker-build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -86,10 +94,11 @@ jobs:
       - name: Login to GHCR
         shell: powershell
         env:
-          GHCR_USERNAME: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USERNAME: ${{ github.repository_owner }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: |
-          $env:GHCR_TOKEN | podman login ghcr.io --username $env:GHCR_USERNAME --password-stdin
+          podman logout ghcr.io
+          cmd.exe /d /c 'echo %GHCR_TOKEN%| podman login ghcr.io --username %GHCR_USERNAME% --password-stdin'
 
           if ($LASTEXITCODE -ne 0) {
               throw "GHCR login failed"
