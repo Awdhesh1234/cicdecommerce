@@ -139,7 +139,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
               throw "Image pull failed"
           }
+      - name: Diagnose deployment directory
+        shell: powershell
+        run: |
+          Write-Host "=== Runner identity ==="
+          whoami
 
+          Write-Host "=== Bash location ==="
+          Get-Command bash
+
+          Write-Host "=== Windows file check ==="
+          Test-Path "C:\ecommerce-deploy\.env.deploy"
+          Test-Path "C:\ecommerce-deploy\.env.docker"
+          Test-Path "C:\ecommerce-deploy\nginx\default.conf"
+
+          Write-Host "=== Directory listing ==="
+          Get-ChildItem "C:\ecommerce-deploy" -Force
       - name: Deploy inactive Blue-Green slot
         shell: powershell
         env:
