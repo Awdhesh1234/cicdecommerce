@@ -1,10 +1,15 @@
-name: Laravel CI
+
+name: Laravel CI and Blue-Green Deployment
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: read
+  packages: write
 
 jobs:
   laravel-tests:
@@ -36,16 +41,18 @@ jobs:
   docker-build:
     needs: laravel-tests
     runs-on: ubuntu-latest
-
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
-    permissions:
-      contents: read
-      packages: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+
+      - name: Set image tag
+        id: meta
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -62,7 +69,7 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/awdhesh1234/cicdecommerce:${{ github.sha }}
+          tags: ghcr.io/awdhesh1234/cicdecommerce:${{ steps.meta.outputs.tag }}
 
   deploy:
     needs: docker-build
@@ -70,7 +77,7 @@ jobs:
     runs-on: self-hosted
 
     steps:
-      - name: Checkout latest code
+      - name: Checkout deployment scripts
         uses: actions/checkout@v5
 
       - name: Copy deployment environment
@@ -84,27 +91,20 @@ jobs:
 
           Copy-Item $envFile ".\.env.docker" -Force
 
-      - name: Pull latest image
+      - name: Pull commit-specific image
         shell: powershell
+        env:
+          IMAGE_TAG: ${{ needs.docker-build.outputs.image_tag }}
         run: |
-          podman compose -f compose.deploy.yaml pull
+          podman pull "ghcr.io/awdhesh1234/cicdecommerce:$env:IMAGE_TAG"
 
           if ($LASTEXITCODE -ne 0) {
               throw "Image pull failed"
           }
 
-      - name: Recreate web and queue containers
-        shell: powershell
+      - name: Deploy inactive Blue-Green slot
+        shell: bash
+        env:
+          IMAGE_TAG: ${{ needs.docker-build.outputs.image_tag }}
         run: |
-          podman compose -f compose.deploy.yaml up -d --no-build --force-recreate web queue
-
-          if ($LASTEXITCODE -ne 0) {
-              throw "Deployment failed"
-          }
-
-      - name: Remove temporary environment file
-        if: always()
-        shell: powershell
-        run: |
-          Remove-Item ".\.env.docker" -Force -ErrorAction SilentlyContinue
-
+          bash scripts/deploy.sh "$IMAGE_TAG"
