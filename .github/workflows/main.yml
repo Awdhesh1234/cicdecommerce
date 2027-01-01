@@ -161,7 +161,8 @@ jobs:
           IMAGE_NAME: ${{ needs.docker-build.outputs.image_name }}
           IMAGE_TAG: ${{ needs.docker-build.outputs.image_tag }}
         run: |
-          bash ./scripts/deploy.sh "$env:IMAGE_TAG" "$env:IMAGE_NAME"
+          # Plain "bash" resolves to WSL on this runner, where C: is /mnt/c instead of /c
+          & "C:\Program Files\Git\bin\bash.exe" ./scripts/deploy.sh "$env:IMAGE_TAG" "$env:IMAGE_NAME"
 
           if ($LASTEXITCODE -ne 0) {
               throw "Blue-Green deployment failed"

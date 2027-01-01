@@ -111,11 +111,16 @@ fi
 
 echo "Inactive slot is healthy."
 
-# Switch Nginx upstream
-if [ "$TARGET" = "blue" ]; then
-    sed -i 's|proxy_pass http://green;|proxy_pass http://blue;|' "$NGINX_CONFIG"
-else
-    sed -i 's|proxy_pass http://blue;|proxy_pass http://green;|' "$NGINX_CONFIG"
+# Switch Nginx upstream. Write in place: "sed -i" replaces the file, which
+# can leave the container's single-file bind mount on the old version.
+sed "s|proxy_pass http://${ACTIVE};|proxy_pass http://${TARGET};|" \
+    "$NGINX_CONFIG.backup" > "$NGINX_CONFIG"
+
+# Recreates Nginx only if its definition changed, e.g. it was started from
+# another directory and is not mounting $NGINX_CONFIG
+if ! "${COMPOSE_CMD[@]}" up -d --no-deps nginx; then
+    rollback
+    exit 1
 fi
 
 # Validate Nginx configuration
