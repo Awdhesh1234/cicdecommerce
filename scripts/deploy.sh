@@ -8,12 +8,14 @@ WORKSPACE="${GITHUB_WORKSPACE:-$(pwd)}"
 # Existing local deployment configuration directory
 PROJECT_DIR="/c/laragon/www/ProjectBackups/mini-ecommerce-doc-cicd/mini-ecommerce"
 
+# Deployment files
 COMPOSE="$WORKSPACE/compose.blue-green.yaml"
-ENV_FILE="$PROJECT_DIR/.env.deploy"
+ENV_FILE="$WORKSPACE/.env.deploy"
 NGINX_CONFIG="$PROJECT_DIR/nginx/default.conf"
 
 cd "$WORKSPACE"
 
+# Validate image tag
 if [ -z "${1:-}" ]; then
     echo "Usage: bash scripts/deploy.sh <image-tag>"
     exit 1
@@ -22,8 +24,27 @@ fi
 TAG="$1"
 IMAGE="ghcr.io/awdhesh1234/cicdecommerce:$TAG"
 
-if ! grep -q "^BLUE_IMAGE=" "$ENV_FILE" || ! grep -q "^GREEN_IMAGE=" "$ENV_FILE"; then
-    echo "Error: .env.deploy must contain BLUE_IMAGE and GREEN_IMAGE."
+# Validate required files
+if [ ! -f "$ENV_FILE" ]; then
+    echo "Error: .env.deploy not found at $ENV_FILE"
+    exit 1
+fi
+
+if [ ! -f "$COMPOSE" ]; then
+    echo "Error: compose.blue-green.yaml not found."
+    exit 1
+fi
+
+if [ ! -f "$NGINX_CONFIG" ]; then
+    echo "Error: Nginx configuration not found at $NGINX_CONFIG"
+    exit 1
+fi
+
+# Validate deployment variables
+if ! grep -q "^BLUE_IMAGE=" "$ENV_FILE" || \
+   ! grep -q "^GREEN_IMAGE=" "$ENV_FILE" || \
+   ! grep -q "^QUEUE_IMAGE=" "$ENV_FILE"; then
+    echo "Error: .env.deploy must contain BLUE_IMAGE, GREEN_IMAGE and QUEUE_IMAGE."
     exit 1
 fi
 
@@ -52,7 +73,7 @@ echo "Active slot: $ACTIVE"
 echo "Target slot: $TARGET"
 echo "Image: $IMAGE"
 
-# Update only the inactive slot's image
+# Update only inactive slot image
 sed -i "s|^${IMAGE_VAR}=.*|${IMAGE_VAR}=${IMAGE}|" "$ENV_FILE"
 
 # Start inactive slot
@@ -71,9 +92,9 @@ cp "$NGINX_CONFIG" "${NGINX_CONFIG}.backup"
 
 # Switch upstream
 if [ "$TARGET" = "blue" ]; then
-    sed -i 's/proxy_pass http:\/\/green;/proxy_pass http:\/\/blue;/' "$NGINX_CONFIG"
+    sed -i 's|proxy_pass http://green;|proxy_pass http://blue;|' "$NGINX_CONFIG"
 else
-    sed -i 's/proxy_pass http:\/\/blue;/proxy_pass http:\/\/green;/' "$NGINX_CONFIG"
+    sed -i 's|proxy_pass http://blue;|proxy_pass http://green;|' "$NGINX_CONFIG"
 fi
 
 # Validate Nginx
@@ -91,10 +112,10 @@ if ! "${COMPOSE_CMD[@]}" exec -T nginx nginx -s reload; then
     exit 1
 fi
 
-# Update queue worker to the newly deployed image
+# Update queue worker image
 sed -i "s|^QUEUE_IMAGE=.*|QUEUE_IMAGE=${IMAGE}|" "$ENV_FILE"
 
-# Recreate queue worker with the new image
+# Recreate queue worker
 "${COMPOSE_CMD[@]}" up -d --no-deps queue
 
 echo "Deployment successful!"
