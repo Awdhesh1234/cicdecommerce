@@ -1,21 +1,26 @@
 
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 # GitHub Actions checkout directory
 WORKSPACE="${GITHUB_WORKSPACE:-$(pwd)}"
 
-# Existing local deployment configuration directory
-PROJECT_DIR="/c/laragon/www/ProjectBackups/mini-ecommerce-doc-cicd/mini-ecommerce"
+# Persistent deployment directory on the Windows runner
+DEPLOY_DIR="/c/ecommerce-deploy"
 
-# Deployment files
-COMPOSE="$WORKSPACE/compose.blue-green.yaml"
-ENV_FILE="$WORKSPACE/.env.deploy"
-NGINX_CONFIG="$PROJECT_DIR/nginx/default.conf"
+COMPOSE_FILE="$WORKSPACE/compose.blue-green.yaml"
+ENV_FILE="$DEPLOY_DIR/.env.deploy"
+DOCKER_ENV_FILE="$DEPLOY_DIR/.env.docker"
+NGINX_CONFIG="$DEPLOY_DIR/nginx/default.conf"
 
-cd "$WORKSPACE"
+# Validate required files
+for FILE in "$COMPOSE_FILE" "$ENV_FILE" "$DOCKER_ENV_FILE" "$NGINX_CONFIG"; do
+    if [ ! -f "$FILE" ]; then
+        echo "ERROR: Required file not found: $FILE"
+        exit 1
+    fi
+done
 
-# Validate image tag
 if [ -z "${1:-}" ]; then
     echo "Usage: bash scripts/deploy.sh <image-tag>"
     exit 1
@@ -24,39 +29,24 @@ fi
 TAG="$1"
 IMAGE="ghcr.io/awdhesh1234/cicdecommerce:$TAG"
 
-# Validate required files
-if [ ! -f "$ENV_FILE" ]; then
-    echo "Error: .env.deploy not found at $ENV_FILE"
-    exit 1
-fi
-
-if [ ! -f "$COMPOSE" ]; then
-    echo "Error: compose.blue-green.yaml not found."
-    exit 1
-fi
-
-if [ ! -f "$NGINX_CONFIG" ]; then
-    echo "Error: Nginx configuration not found at $NGINX_CONFIG"
-    exit 1
-fi
-
 # Validate deployment variables
-if ! grep -q "^BLUE_IMAGE=" "$ENV_FILE" || \
-   ! grep -q "^GREEN_IMAGE=" "$ENV_FILE" || \
-   ! grep -q "^QUEUE_IMAGE=" "$ENV_FILE"; then
-    echo "Error: .env.deploy must contain BLUE_IMAGE, GREEN_IMAGE and QUEUE_IMAGE."
-    exit 1
-fi
+for VARIABLE in BLUE_IMAGE GREEN_IMAGE QUEUE_IMAGE; do
+    if ! grep -q "^${VARIABLE}=" "$ENV_FILE"; then
+        echo "ERROR: $VARIABLE is missing from .env.deploy"
+        exit 1
+    fi
+done
 
+# Compose always uses the persistent deployment directory
 COMPOSE_CMD=(
     podman compose
     --project-name mini-ecommerce
-    --project-directory "$PROJECT_DIR"
+    --project-directory "$DEPLOY_DIR"
     --env-file "$ENV_FILE"
-    -f "$COMPOSE"
+    -f "$COMPOSE_FILE"
 )
 
-# Detect active and inactive slots
+# Determine currently active slot
 if grep -q "proxy_pass http://blue;" "$NGINX_CONFIG"; then
     ACTIVE="blue"
     TARGET="green"
@@ -69,55 +59,87 @@ else
     IMAGE_VAR="BLUE_IMAGE"
 fi
 
+echo "=================================="
 echo "Active slot: $ACTIVE"
 echo "Target slot: $TARGET"
-echo "Image: $IMAGE"
+echo "New image: $IMAGE"
+echo "=================================="
 
-# Update only inactive slot image
+# Back up deployment configuration
+cp "$ENV_FILE" "$ENV_FILE.backup"
+cp "$NGINX_CONFIG" "$NGINX_CONFIG.backup"
+
+rollback() {
+    echo "Deployment failed. Restoring previous configuration..."
+
+    cp "$ENV_FILE.backup" "$ENV_FILE"
+    cp "$NGINX_CONFIG.backup" "$NGINX_CONFIG"
+
+    "${COMPOSE_CMD[@]}" exec -T nginx nginx -t &&
+        "${COMPOSE_CMD[@]}" exec -T nginx nginx -s reload || true
+
+    echo "Rollback configuration restored."
+}
+
+# Update only the inactive slot image
 sed -i "s|^${IMAGE_VAR}=.*|${IMAGE_VAR}=${IMAGE}|" "$ENV_FILE"
 
-# Start inactive slot
-"${COMPOSE_CMD[@]}" up -d "$TARGET"
+# Start the inactive slot
+"${COMPOSE_CMD[@]}" pull "$TARGET"
+"${COMPOSE_CMD[@]}" up -d --no-deps "$TARGET"
 
 # Health check
 echo "Checking $TARGET..."
 
-if ! curl --fail --silent --show-error "http://localhost:${PORT}/version"; then
-    echo "Health check failed. Keeping $ACTIVE active."
+HEALTHY=false
+
+for ATTEMPT in {1..30}; do
+    if curl --fail --silent "http://127.0.0.1:${PORT}/version"; then
+        HEALTHY=true
+        break
+    fi
+
+    echo "Health check attempt $ATTEMPT/30..."
+    sleep 5
+done
+
+if [ "$HEALTHY" != true ]; then
+    echo "ERROR: $TARGET health check failed."
+    rollback
     exit 1
 fi
 
-# Back up Nginx configuration
-cp "$NGINX_CONFIG" "${NGINX_CONFIG}.backup"
+echo "Inactive slot is healthy."
 
-# Switch upstream
+# Switch Nginx upstream
 if [ "$TARGET" = "blue" ]; then
     sed -i 's|proxy_pass http://green;|proxy_pass http://blue;|' "$NGINX_CONFIG"
 else
     sed -i 's|proxy_pass http://blue;|proxy_pass http://green;|' "$NGINX_CONFIG"
 fi
 
-# Validate Nginx
+# Validate Nginx configuration
 if ! "${COMPOSE_CMD[@]}" exec -T nginx nginx -t; then
-    cp "${NGINX_CONFIG}.backup" "$NGINX_CONFIG"
-    echo "Nginx validation failed. Previous configuration restored."
+    rollback
     exit 1
 fi
 
 # Reload Nginx
 if ! "${COMPOSE_CMD[@]}" exec -T nginx nginx -s reload; then
-    cp "${NGINX_CONFIG}.backup" "$NGINX_CONFIG"
-    "${COMPOSE_CMD[@]}" exec -T nginx nginx -s reload || true
-    echo "Nginx reload failed. Previous configuration restored."
+    rollback
     exit 1
 fi
 
-# Update queue worker image
+# Update queue worker image after traffic switch
 sed -i "s|^QUEUE_IMAGE=.*|QUEUE_IMAGE=${IMAGE}|" "$ENV_FILE"
 
-# Recreate queue worker
-"${COMPOSE_CMD[@]}" up -d --no-deps queue
+if ! "${COMPOSE_CMD[@]}" up -d --no-deps queue; then
+    echo "WARNING: Traffic switched, but queue worker update failed."
+    exit 1
+fi
 
-echo "Deployment successful!"
+echo "=================================="
+echo "DEPLOYMENT SUCCESSFUL"
 echo "Active slot: $TARGET"
-echo "Deployed image: $IMAGE"
+echo "Image: $IMAGE"
+echo "=================================="
