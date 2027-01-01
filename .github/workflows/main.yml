@@ -9,7 +9,10 @@ on:
 
 permissions:
   contents: read
-  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: awdhesh1234/cicdecommerce
 
 jobs:
   laravel-tests:
@@ -43,6 +46,10 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
+    permissions:
+      contents: read
+      packages: write
+
     outputs:
       image_tag: ${{ steps.meta.outputs.tag }}
 
@@ -70,6 +77,7 @@ jobs:
           context: .
           push: true
           tags: ghcr.io/awdhesh1234/cicdecommerce:${{ steps.meta.outputs.tag }}
+
   deploy:
     needs: docker-build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
