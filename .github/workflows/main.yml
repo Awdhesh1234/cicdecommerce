@@ -62,7 +62,7 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/awdhesh1234/cicdecommerce:latest
+          tags: ghcr.io/awdhesh1234/cicdecommerce:${{ github.sha }}
 
   deploy:
     needs: docker-build
