@@ -97,6 +97,7 @@ jobs:
           GHCR_USERNAME: ${{ github.repository_owner }}
           GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: |
+          podman logout ghcr.io
           $env:GHCR_TOKEN | podman login ghcr.io --username $env:GHCR_USERNAME --password-stdin
 
           if ($LASTEXITCODE -ne 0) {
