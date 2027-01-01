@@ -14,3 +14,9 @@ Route::post('/products', function () {
         'price' => 55000,
     ]);
 });
+Route::get('/version', function () {
+    return response()->json([
+        'application' => 'mini-ecommerce',
+        'version' => env('APP_VERSION', 'V1'),
+    ]);
+});
